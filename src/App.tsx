@@ -14,6 +14,9 @@ import {
   loadCloudState,
   saveCloudState,
   sendMagicLink,
+  setAccountPassword,
+  signInWithPassword,
+  signUpWithPassword,
   supabase,
   verifyEmailOtp,
 } from "./services/supabase";
@@ -421,6 +424,9 @@ export default function App() {
         userEmail={userEmail}
         syncStatus={cloudSyncStatus}
         syncError={cloudSyncError}
+        onSignInWithPassword={signInWithPassword}
+        onSignUpWithPassword={signUpWithPassword}
+        onSetPassword={setAccountPassword}
         onSendMagicLink={sendMagicLink}
         onVerifyOtp={verifyEmailOtp}
         onForceSync={handleForceCloudSync}

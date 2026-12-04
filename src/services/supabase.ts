@@ -83,6 +83,68 @@ export async function saveCloudState(
 }
 
 /**
+ * Sign in with email and password (works natively inside iOS Home Screen PWAs).
+ */
+export async function signInWithPassword(
+  email: string,
+  password: string
+): Promise<void> {
+  if (!supabase) {
+    throw new Error("Cloud sync is not configured.");
+  }
+
+  const { error } = await supabase.auth.signInWithPassword({
+    email: email.trim(),
+    password,
+  });
+
+  if (error) {
+    throw error;
+  }
+}
+
+/**
+ * Create a new account with email and password.
+ * Returns whether Supabase requires email confirmation before signing in.
+ */
+export async function signUpWithPassword(
+  email: string,
+  password: string
+): Promise<{ needsEmailConfirmation: boolean }> {
+  if (!supabase) {
+    throw new Error("Cloud sync is not configured.");
+  }
+
+  const redirectTo = `${window.location.origin}${window.location.pathname}`;
+  const { data, error } = await supabase.auth.signUp({
+    email: email.trim(),
+    password,
+    options: { emailRedirectTo: redirectTo },
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return { needsEmailConfirmation: !data.session };
+}
+
+/**
+ * Set or update the password for the currently signed-in user
+ * (useful if you originally signed in via Magic Link).
+ */
+export async function setAccountPassword(password: string): Promise<void> {
+  if (!supabase) {
+    throw new Error("Cloud sync is not configured.");
+  }
+
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) {
+    throw error;
+  }
+}
+
+/**
  * Send a passwordless Email Magic Link & 6-digit OTP code.
  */
 export async function sendMagicLink(email: string): Promise<void> {
