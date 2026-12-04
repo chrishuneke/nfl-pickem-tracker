@@ -28,6 +28,7 @@ interface CloudSyncModalProps {
   syncStatus: CloudSyncStatus;
   syncError: string | null;
   onSendMagicLink: (email: string) => Promise<void>;
+  onVerifyOtp: (email: string, code: string) => Promise<void>;
   onForceSync: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onClose: () => void;
@@ -48,12 +49,15 @@ export function CloudSyncModal({
   syncStatus,
   syncError,
   onSendMagicLink,
+  onVerifyOtp,
   onForceSync,
   onSignOut,
   onClose,
 }: CloudSyncModalProps) {
   const [email, setEmail] = useState("");
+  const [otpCode, setOtpCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [linkSent, setLinkSent] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -104,13 +108,36 @@ export function CloudSyncModal({
     setFormError(null);
     try {
       await onSendMagicLink(email.trim());
+      setOtpCode("");
       setLinkSent(true);
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : "Failed to send magic link."
+        err instanceof Error ? err.message : "Failed to send sign-in email."
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = otpCode.replace(/\s+/g, "");
+    if (!email.trim() || cleaned.length < 6) return;
+
+    setVerifyingOtp(true);
+    setFormError(null);
+    try {
+      await onVerifyOtp(email.trim(), cleaned);
+      setLinkSent(false);
+      setOtpCode("");
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : "Invalid or expired code. Please try again."
+      );
+    } finally {
+      setVerifyingOtp(false);
     }
   };
 
@@ -347,32 +374,66 @@ export function CloudSyncModal({
             </div>
           </div>
         ) : linkSent ? (
-          <div className="space-y-3">
+          <form onSubmit={handleVerifyOtp} className="space-y-3">
             <div className="bg-emerald-950/30 border border-emerald-700/50 rounded-lg p-3.5 flex items-start gap-2.5">
               <Check className="w-4 h-4 text-emerald-400 mt-0.5 flex-shrink-0" />
               <div className="text-xs text-slate-200 space-y-1">
                 <p className="font-semibold text-emerald-300">
-                  Magic link sent to {email}
+                  Sign-in link &amp; code sent to {email}
                 </p>
                 <p className="text-slate-400">
-                  Click the link in your email to sign in on this device. Your
-                  picks will sync automatically.
+                  Click the link in your email, or enter the 6-digit code below
+                  (best for iPhone Home Screen app):
                 </p>
               </div>
             </div>
-            <div className="flex justify-end">
+
+            <div className="space-y-1">
+              <label
+                htmlFor="cloud-sync-otp"
+                className="block text-xs font-medium text-slate-300"
+              >
+                6-digit verification code
+              </label>
+              <input
+                id="cloud-sync-otp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={8}
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value)}
+                placeholder="123456"
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-center font-mono text-lg tracking-[0.35em] text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            {formError && (
+              <p className="text-xs text-rose-400 font-medium">{formError}</p>
+            )}
+
+            <div className="flex justify-between items-center pt-1 gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setLinkSent(false);
-                  onClose();
+                  setOtpCode("");
+                  setFormError(null);
                 }}
-                className="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 cursor-pointer"
+                className="text-xs text-slate-400 hover:text-slate-200 px-2 py-1.5 cursor-pointer"
               >
-                Close
+                Use different email
+              </button>
+
+              <button
+                type="submit"
+                disabled={verifyingOtp || otpCode.trim().length < 6}
+                className="text-xs bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold px-4 py-1.5 rounded-lg cursor-pointer"
+              >
+                {verifyingOtp ? "Verifying..." : "Verify Code"}
               </button>
             </div>
-          </div>
+          </form>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
             <p className="text-xs text-slate-400">

@@ -83,7 +83,7 @@ export async function saveCloudState(
 }
 
 /**
- * Send a passwordless Email Magic Link that redirects back to the current app URL.
+ * Send a passwordless Email Magic Link & 6-digit OTP code.
  */
 export async function sendMagicLink(email: string): Promise<void> {
   if (!supabase) {
@@ -96,6 +96,28 @@ export async function sendMagicLink(email: string): Promise<void> {
     options: {
       emailRedirectTo: redirectTo,
     },
+  });
+
+  if (error) {
+    throw error;
+  }
+}
+
+/**
+ * Verify a 6-digit Email OTP code directly inside the app (ideal for iOS Home Screen PWAs).
+ */
+export async function verifyEmailOtp(
+  email: string,
+  token: string
+): Promise<void> {
+  if (!supabase) {
+    throw new Error("Cloud sync is not configured.");
+  }
+
+  const { error } = await supabase.auth.verifyOtp({
+    email: email.trim(),
+    token: token.trim(),
+    type: "email",
   });
 
   if (error) {

@@ -15,6 +15,7 @@ import {
   saveCloudState,
   sendMagicLink,
   supabase,
+  verifyEmailOtp,
 } from "./services/supabase";
 import type {
   Game,
@@ -421,6 +422,7 @@ export default function App() {
         syncStatus={cloudSyncStatus}
         syncError={cloudSyncError}
         onSendMagicLink={sendMagicLink}
+        onVerifyOtp={verifyEmailOtp}
         onForceSync={handleForceCloudSync}
         onSignOut={handleSignOut}
         onClose={() => setCloudModalOpen(false)}
