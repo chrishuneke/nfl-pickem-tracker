@@ -21,6 +21,8 @@ interface EspnCompetitor {
 interface EspnOdds {
   spread?: number;
   favorite?: { id?: string };
+  homeTeamOdds?: { favorite?: boolean };
+  awayTeamOdds?: { favorite?: boolean };
 }
 
 interface EspnSituation {
@@ -77,15 +79,20 @@ export function parseEspnEvents(events: EspnEvent[]): Game[] {
 
     let homeDefaultSpread = 0;
     if (comp?.odds && comp.odds.length > 0) {
-      const espnSpreadVal = comp.odds[0].spread || 0;
-      const favoredTeamId = comp.odds[0].favorite?.id;
-      if (favoredTeamId) {
+      const odds = comp.odds[0];
+      const espnSpreadVal = odds.spread || 0;
+      const favoredTeamId = odds.favorite?.id;
+      if (odds.homeTeamOdds?.favorite) {
+        homeDefaultSpread = -Math.abs(espnSpreadVal);
+      } else if (odds.awayTeamOdds?.favorite) {
+        homeDefaultSpread = Math.abs(espnSpreadVal);
+      } else if (favoredTeamId) {
         homeDefaultSpread =
           favoredTeamId === home.id
             ? -Math.abs(espnSpreadVal)
             : Math.abs(espnSpreadVal);
       } else {
-        // ESPN scoreboard odds[0].spread is already relative to the home team
+        // Fallback: ESPN scoreboard odds[0].spread is signed relative to the home team
         homeDefaultSpread = espnSpreadVal;
       }
     }

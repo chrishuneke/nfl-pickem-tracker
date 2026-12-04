@@ -260,6 +260,36 @@ describe("ATS & Pick'em evaluation", () => {
     expect(parsed[0].home.isFavored).toBe(false);
   });
 
+  test("uses homeTeamOdds.favorite and awayTeamOdds.favorite when present", () => {
+    const parsed = parseEspnEvents([
+      {
+        id: "401873098",
+        shortName: "DET @ ATL",
+        competitions: [
+          {
+            status: { type: { state: "pre", shortDetail: "12/6 - 1:00 PM EST" } },
+            odds: [
+              {
+                spread: -5.5,
+                homeTeamOdds: { favorite: false },
+                awayTeamOdds: { favorite: true },
+              },
+            ],
+            competitors: [
+              { id: "1", homeAway: "home", score: "0", team: { abbreviation: "ATL" } },
+              { id: "8", homeAway: "away", score: "0", team: { abbreviation: "DET" } },
+            ],
+          },
+        ],
+      },
+    ]);
+
+    expect(parsed[0].home.defaultSpread).toBe(5.5);
+    expect(parsed[0].away.defaultSpread).toBe(-5.5);
+    expect(parsed[0].away.isFavored).toBe(true);
+    expect(parsed[0].home.isFavored).toBe(false);
+  });
+
   test("computes filter counts and filters games accurately", () => {
     const picks = { g1: "buf", g2: "phi" };
     // g1: BUF 24 - 3.5 = 20.5 < 21 -> lost
