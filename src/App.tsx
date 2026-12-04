@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  CloudSyncModal,
+  type CloudSyncStatus,
+} from "./components/CloudSyncModal";
 import { GameCard } from "./components/GameCard";
 import { GameFilterBar } from "./components/GameFilterBar";
 import { Header } from "./components/Header";
 import { RecordSummary } from "./components/RecordSummary";
 import { TransferModal } from "./components/TransferModal";
 import { fetchEspnScoreboard } from "./services/espnApi";
+import {
+  isCloudSyncConfigured,
+  loadCloudState,
+  saveCloudState,
+  sendMagicLink,
+  supabase,
+} from "./services/supabase";
 import type {
   Game,
   GameFilter,
@@ -35,6 +46,15 @@ export default function App() {
   const [transferPayload, setTransferPayload] = useState("");
   const [importError, setImportError] = useState("");
 
+  // Cloud Sync (Supabase) State
+  const [cloudModalOpen, setCloudModalOpen] = useState(false);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [cloudHydrated, setCloudHydrated] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] =
+    useState<CloudSyncStatus>("idle");
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+
   // Persistent App State
   const savedConfig = useMemo(() => loadStorage(), []);
   const [picks, setPicks] = useState<PicksMap>(savedConfig.picks || {});
@@ -49,19 +69,129 @@ export default function App() {
   );
   const [activeFilter, setActiveFilter] = useState<GameFilter>("all");
 
+  // Keep latest state in a ref for initial cloud upload on sign-in
+  const latestStateRef = useRef<PickemStorageData>({
+    picks,
+    spreads: customSpreads,
+    atsMode,
+  });
+  latestStateRef.current = { picks, spreads: customSpreads, atsMode };
+
   // Skip showing the "Auto-Saved" pill on initial mount
   const isFirstRender = useRef(true);
+  // Prevent echoing freshly-fetched cloud state straight back to Supabase
+  const skipNextCloudSaveRef = useRef(false);
 
+  // Subscribe to Supabase Auth session
   useEffect(() => {
-    saveStorage({ picks, spreads: customSpreads, atsMode });
+    if (!supabase) return;
+
+    let isMounted = true;
+
+    const hydrateForUser = async (uid: string) => {
+      setCloudSyncStatus("syncing");
+      setCloudSyncError(null);
+      try {
+        const cloudData = await loadCloudState(uid);
+        if (!isMounted) return;
+
+        if (cloudData) {
+          skipNextCloudSaveRef.current = true;
+          setPicks(cloudData.picks);
+          setCustomSpreads(cloudData.spreads);
+          setAtsMode(cloudData.atsMode);
+        } else {
+          // First time signing in: push current local picks/spreads to cloud
+          await saveCloudState(uid, latestStateRef.current);
+        }
+        if (isMounted) {
+          setCloudHydrated(true);
+          setCloudSyncStatus("synced");
+        }
+      } catch (err) {
+        if (!isMounted) return;
+        console.error("Supabase load error:", err);
+        setCloudSyncStatus("error");
+        setCloudSyncError(
+          err instanceof Error ? err.message : "Failed to load cloud picks."
+        );
+      }
+    };
+
+    const applySession = (session: { user?: { id: string; email?: string } } | null) => {
+      const uid = session?.user?.id ?? null;
+      const email = session?.user?.email ?? null;
+      setUserId(uid);
+      setUserEmail(email);
+
+      if (uid) {
+        void hydrateForUser(uid);
+      } else {
+        setCloudHydrated(false);
+        setCloudSyncStatus("idle");
+        setCloudSyncError(null);
+      }
+    };
+
+    void supabase.auth.getSession().then(({ data }) => {
+      if (isMounted) applySession(data.session);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (isMounted) applySession(session);
+    });
+
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Save locally on every change, and debounce-sync to Supabase when signed in
+  useEffect(() => {
+    const state: PickemStorageData = { picks, spreads: customSpreads, atsMode };
+    saveStorage(state);
+
     if (isFirstRender.current) {
       isFirstRender.current = false;
       return;
     }
+
     setIsAutoSaved(true);
-    const timer = setTimeout(() => setIsAutoSaved(false), 2000);
-    return () => clearTimeout(timer);
-  }, [picks, customSpreads, atsMode]);
+    const savedPillTimer = setTimeout(() => setIsAutoSaved(false), 2000);
+
+    if (skipNextCloudSaveRef.current) {
+      skipNextCloudSaveRef.current = false;
+      return () => clearTimeout(savedPillTimer);
+    }
+
+    if (!userId || !cloudHydrated) {
+      return () => clearTimeout(savedPillTimer);
+    }
+
+    setCloudSyncStatus("syncing");
+    const cloudSaveTimer = setTimeout(() => {
+      void saveCloudState(userId, state)
+        .then(() => {
+          setCloudSyncStatus("synced");
+          setCloudSyncError(null);
+        })
+        .catch((err: unknown) => {
+          console.error("Supabase save error:", err);
+          setCloudSyncStatus("error");
+          setCloudSyncError(
+            err instanceof Error ? err.message : "Failed to sync to cloud."
+          );
+        });
+    }, 400);
+
+    return () => {
+      clearTimeout(savedPillTimer);
+      clearTimeout(cloudSaveTimer);
+    };
+  }, [picks, customSpreads, atsMode, userId, cloudHydrated]);
 
   const fetchESPNData = useCallback(async () => {
     setIsRefreshing(true);
@@ -158,6 +288,27 @@ export default function App() {
     }
   };
 
+  const handleForceCloudSync = async () => {
+    if (!userId) return;
+    setCloudSyncStatus("syncing");
+    setCloudSyncError(null);
+    try {
+      await saveCloudState(userId, latestStateRef.current);
+      setCloudSyncStatus("synced");
+    } catch (err) {
+      setCloudSyncStatus("error");
+      setCloudSyncError(
+        err instanceof Error ? err.message : "Failed to sync to cloud."
+      );
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setCloudModalOpen(false);
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 py-4 space-y-4">
       <Header
@@ -166,7 +317,11 @@ export default function App() {
         isAutoSaved={isAutoSaved}
         atsMode={atsMode}
         isRefreshing={isRefreshing}
+        cloudSyncEnabled={isCloudSyncConfigured}
+        userEmail={userEmail}
+        cloudSyncStatus={cloudSyncStatus}
         onToggleAtsMode={() => setAtsMode((prev) => !prev)}
+        onOpenCloudSyncModal={() => setCloudModalOpen(true)}
         onOpenTransferModal={openTransferModal}
         onRefresh={() => void fetchESPNData()}
       />
@@ -223,6 +378,17 @@ export default function App() {
           ))}
         </div>
       )}
+
+      <CloudSyncModal
+        isOpen={cloudModalOpen}
+        userEmail={userEmail}
+        syncStatus={cloudSyncStatus}
+        syncError={cloudSyncError}
+        onSendMagicLink={sendMagicLink}
+        onForceSync={handleForceCloudSync}
+        onSignOut={handleSignOut}
+        onClose={() => setCloudModalOpen(false)}
+      />
 
       <TransferModal
         isOpen={transferModalOpen}

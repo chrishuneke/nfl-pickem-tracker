@@ -1,4 +1,5 @@
-import { Check, RefreshCw } from "lucide-react";
+import { Check, Cloud, CloudOff, RefreshCw } from "lucide-react";
+import type { CloudSyncStatus } from "./CloudSyncModal";
 
 interface HeaderProps {
   seasonYear?: number;
@@ -6,7 +7,11 @@ interface HeaderProps {
   isAutoSaved: boolean;
   atsMode: boolean;
   isRefreshing: boolean;
+  cloudSyncEnabled: boolean;
+  userEmail: string | null;
+  cloudSyncStatus: CloudSyncStatus;
   onToggleAtsMode: () => void;
+  onOpenCloudSyncModal: () => void;
   onOpenTransferModal: () => void;
   onRefresh: () => void;
 }
@@ -17,7 +22,11 @@ export function Header({
   isAutoSaved,
   atsMode,
   isRefreshing,
+  cloudSyncEnabled,
+  userEmail,
+  cloudSyncStatus,
   onToggleAtsMode,
+  onOpenCloudSyncModal,
   onOpenTransferModal,
   onRefresh,
 }: HeaderProps) {
@@ -60,6 +69,40 @@ export function Header({
         >
           {atsMode ? "Mode: Against The Spread (ATS)" : "Mode: Straight Up"}
         </button>
+
+        {cloudSyncEnabled && (
+          <button
+            type="button"
+            onClick={onOpenCloudSyncModal}
+            title={
+              userEmail
+                ? `Cloud Sync active (${userEmail})`
+                : "Sign in to sync picks across devices"
+            }
+            className={`inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border font-medium transition cursor-pointer ${
+              userEmail
+                ? cloudSyncStatus === "error"
+                  ? "bg-rose-950/50 border-rose-700 text-rose-300 hover:bg-rose-900/50"
+                  : "bg-emerald-950/50 border-emerald-700/70 text-emerald-300 hover:bg-emerald-900/50"
+                : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200"
+            }`}
+          >
+            {cloudSyncStatus === "error" ? (
+              <CloudOff className="w-3.5 h-3.5" />
+            ) : (
+              <Cloud
+                className={`w-3.5 h-3.5 ${cloudSyncStatus === "syncing" ? "animate-pulse" : ""}`}
+              />
+            )}
+            {userEmail
+              ? cloudSyncStatus === "syncing"
+                ? "Syncing..."
+                : cloudSyncStatus === "error"
+                  ? "Sync Error"
+                  : "Synced"
+              : "Cloud Sync"}
+          </button>
+        )}
 
         <button
           type="button"
