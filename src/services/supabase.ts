@@ -6,9 +6,19 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
 
 export const isCloudSyncConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
+export const agentWebhookUrl: string | null = supabaseUrl
+  ? `${supabaseUrl.replace(/\/$/, "")}/functions/v1/set-picks`
+  : null;
+
 export const supabase: SupabaseClient | null = isCloudSyncConfigured
   ? createClient(supabaseUrl!, supabaseAnonKey!)
   : null;
+
+export interface UserApiKeyMeta {
+  keyPrefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
 
 interface PickemStateRow {
   user_id: string;
@@ -87,6 +97,103 @@ export async function sendMagicLink(email: string): Promise<void> {
       emailRedirectTo: redirectTo,
     },
   });
+
+  if (error) {
+    throw error;
+  }
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function createRandomApiKey(): string {
+  const randomBytes = new Uint8Array(24);
+  crypto.getRandomValues(randomBytes);
+  const hex = Array.from(randomBytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return `gp_${hex}`;
+}
+
+/**
+ * Fetch metadata about the signed-in user's active Agent API key (never returns plaintext).
+ */
+export async function loadUserApiKeyMeta(
+  userId: string
+): Promise<UserApiKeyMeta | null> {
+  if (!supabase) return null;
+
+  const { data, error } = await supabase
+    .from("user_api_keys")
+    .select("key_prefix, created_at, last_used_at")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!data) return null;
+
+  return {
+    keyPrefix: data.key_prefix as string,
+    createdAt: data.created_at as string,
+    lastUsedAt: (data.last_used_at as string | null) ?? null,
+  };
+}
+
+/**
+ * Mint (or rotate) a personal Agent API key for the signed-in user.
+ * Only the SHA-256 hash is stored in Supabase; the plaintext key is returned once.
+ */
+export async function generateUserApiKey(
+  userId: string
+): Promise<{ rawKey: string; meta: UserApiKeyMeta }> {
+  if (!supabase) {
+    throw new Error("Cloud sync is not configured.");
+  }
+
+  const rawKey = createRandomApiKey();
+  const tokenHash = await sha256Hex(rawKey);
+  const keyPrefix = `${rawKey.slice(0, 10)}...`;
+  const createdAt = new Date().toISOString();
+
+  const { error } = await supabase.from("user_api_keys").upsert(
+    {
+      user_id: userId,
+      token_hash: tokenHash,
+      key_prefix: keyPrefix,
+      created_at: createdAt,
+      last_used_at: null,
+    },
+    { onConflict: "user_id" }
+  );
+
+  if (error) {
+    throw error;
+  }
+
+  return {
+    rawKey,
+    meta: { keyPrefix, createdAt, lastUsedAt: null },
+  };
+}
+
+/**
+ * Revoke the signed-in user's Agent API key.
+ */
+export async function revokeUserApiKey(userId: string): Promise<void> {
+  if (!supabase) return;
+
+  const { error } = await supabase
+    .from("user_api_keys")
+    .delete()
+    .eq("user_id", userId);
 
   if (error) {
     throw error;

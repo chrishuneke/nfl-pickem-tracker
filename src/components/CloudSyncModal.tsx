@@ -1,10 +1,29 @@
-import { useState } from "react";
-import { Check, Cloud, LogOut, Mail, RefreshCw, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Bot,
+  Check,
+  Cloud,
+  Copy,
+  KeyRound,
+  LogOut,
+  Mail,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  agentWebhookUrl,
+  generateUserApiKey,
+  loadUserApiKeyMeta,
+  revokeUserApiKey,
+  type UserApiKeyMeta,
+} from "../services/supabase";
 
 export type CloudSyncStatus = "idle" | "syncing" | "synced" | "error";
 
 interface CloudSyncModalProps {
   isOpen: boolean;
+  userId: string | null;
   userEmail: string | null;
   syncStatus: CloudSyncStatus;
   syncError: string | null;
@@ -14,8 +33,17 @@ interface CloudSyncModalProps {
   onClose: () => void;
 }
 
+function buildAgentPrompt(webhookUrl: string, apiKey: string): string {
+  return `Update my NFL Pick'em tracker using this webhook:
+- URL: ${webhookUrl}
+- Header: Authorization: Bearer ${apiKey}
+- Step 1: GET the URL to inspect this week's matchups (exact team abbreviations & defaultSpread) and currentState.
+- Step 2: POST JSON { "picks": ["DET", "PHI"], "spreads": { "DET": -5.5 }, "atsMode": true, "merge": true } to save picks and optional custom spreads (away spreads auto-invert to home line).`;
+}
+
 export function CloudSyncModal({
   isOpen,
+  userId,
   userEmail,
   syncStatus,
   syncError,
@@ -28,6 +56,43 @@ export function CloudSyncModal({
   const [submitting, setSubmitting] = useState(false);
   const [linkSent, setLinkSent] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Per-user AI Agent API Key state
+  const [keyMeta, setKeyMeta] = useState<UserApiKeyMeta | null>(null);
+  const [keyLoading, setKeyLoading] = useState(false);
+  const [newRawKey, setNewRawKey] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const [copiedType, setCopiedType] = useState<"key" | "prompt" | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !userId) {
+      setNewRawKey(null);
+      setKeyError(null);
+      return;
+    }
+
+    let active = true;
+    setKeyLoading(true);
+    setKeyError(null);
+    void loadUserApiKeyMeta(userId)
+      .then((meta) => {
+        if (active) setKeyMeta(meta);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setKeyError(
+            err instanceof Error ? err.message : "Could not load API key info."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setKeyLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, userId]);
 
   if (!isOpen) return null;
 
@@ -49,6 +114,50 @@ export function CloudSyncModal({
     }
   };
 
+  const handleGenerateKey = async () => {
+    if (!userId) return;
+    setKeyLoading(true);
+    setKeyError(null);
+    try {
+      const { rawKey, meta } = await generateUserApiKey(userId);
+      setKeyMeta(meta);
+      setNewRawKey(rawKey);
+    } catch (err) {
+      setKeyError(
+        err instanceof Error ? err.message : "Failed to generate API key."
+      );
+    } finally {
+      setKeyLoading(false);
+    }
+  };
+
+  const handleRevokeKey = async () => {
+    if (!userId) return;
+    setKeyLoading(true);
+    setKeyError(null);
+    try {
+      await revokeUserApiKey(userId);
+      setKeyMeta(null);
+      setNewRawKey(null);
+    } catch (err) {
+      setKeyError(
+        err instanceof Error ? err.message : "Failed to revoke API key."
+      );
+    } finally {
+      setKeyLoading(false);
+    }
+  };
+
+  const handleCopy = async (text: string, type: "key" | "prompt") => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedType(type);
+      setTimeout(() => setCopiedType(null), 2000);
+    } catch {
+      // Clipboard may be blocked
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
@@ -56,7 +165,7 @@ export function CloudSyncModal({
       aria-modal="true"
       aria-labelledby="cloud-sync-modal-title"
     >
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 max-w-md w-full space-y-4 shadow-2xl">
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 max-w-md w-full space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex justify-between items-center pb-2 border-b border-slate-800">
           <div className="flex items-center gap-2">
             <Cloud className="w-4 h-4 text-emerald-400" />
@@ -64,7 +173,7 @@ export function CloudSyncModal({
               id="cloud-sync-modal-title"
               className="font-bold text-slate-100"
             >
-              Cloud Sync (Cross-Device)
+              Cloud Sync &amp; AI Agent Access
             </h3>
           </div>
           <button
@@ -100,6 +209,119 @@ export function CloudSyncModal({
                 {syncError}
               </p>
             )}
+
+            {/* AI Agent Personal Webhook Key Section */}
+            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Bot className="w-4 h-4 text-indigo-400" />
+                  <span className="text-xs font-bold text-slate-200">
+                    AI Agent Webhook Key
+                  </span>
+                </div>
+                {keyMeta && (
+                  <span className="text-[10px] font-mono bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded">
+                    {keyMeta.keyPrefix}
+                  </span>
+                )}
+              </div>
+
+              <p className="text-[11px] text-slate-400">
+                Generate a personal Bearer token so your AI agent can read this
+                week&apos;s matchups and update only your picks remotely.
+              </p>
+
+              {newRawKey && (
+                <div className="bg-emerald-950/30 border border-emerald-700/50 rounded-lg p-2.5 space-y-2">
+                  <p className="text-[11px] font-semibold text-emerald-300">
+                    Copy your key now — it won&apos;t be shown again:
+                  </p>
+                  <code className="block bg-slate-950 border border-slate-800 rounded px-2 py-1.5 text-[11px] font-mono text-emerald-400 break-all select-all">
+                    {newRawKey}
+                  </code>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(newRawKey, "key")}
+                      className="inline-flex items-center gap-1 text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded border border-slate-700 cursor-pointer"
+                    >
+                      {copiedType === "key" ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-400" />
+                          Copied Key
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          Copy Key
+                        </>
+                      )}
+                    </button>
+                    {agentWebhookUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (agentWebhookUrl) {
+                            void handleCopy(
+                              buildAgentPrompt(agentWebhookUrl, newRawKey),
+                              "prompt"
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded font-medium cursor-pointer"
+                      >
+                        {copiedType === "prompt" ? (
+                          <>
+                            <Check className="w-3 h-3" />
+                            Copied Agent Prompt
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            Copy Agent Instructions
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {keyMeta?.lastUsedAt && (
+                <p className="text-[10px] text-slate-500">
+                  Last used by agent:{" "}
+                  {new Date(keyMeta.lastUsedAt).toLocaleString()}
+                </p>
+              )}
+
+              {keyError && (
+                <p className="text-[11px] text-rose-400">{keyError}</p>
+              )}
+
+              <div className="flex items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateKey()}
+                  disabled={keyLoading}
+                  className="inline-flex items-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white px-3 py-1.5 rounded-lg font-medium cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  {keyMeta ? "Regenerate Key" : "Generate Agent Key"}
+                </button>
+
+                {keyMeta && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRevokeKey()}
+                    disabled={keyLoading}
+                    className="inline-flex items-center gap-1 text-xs bg-slate-800 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 px-2.5 py-1.5 rounded-lg border border-slate-700 hover:border-rose-800/60 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Revoke
+                  </button>
+                )}
+              </div>
+            </div>
 
             <div className="flex justify-between items-center pt-1 gap-2">
               <button
@@ -155,7 +377,8 @@ export function CloudSyncModal({
           <form onSubmit={handleSubmit} className="space-y-3">
             <p className="text-xs text-slate-400">
               Sign in with a 1-click email magic link to automatically sync your
-              picks and custom spreads across your laptop and phone.
+              picks and custom spreads across your laptop and phone, and mint a
+              personal AI Agent webhook key.
             </p>
 
             <div className="space-y-1">

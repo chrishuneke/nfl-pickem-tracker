@@ -381,6 +381,7 @@ export default function App() {
 
       <CloudSyncModal
         isOpen={cloudModalOpen}
+        userId={userId}
         userEmail={userEmail}
         syncStatus={cloudSyncStatus}
         syncError={cloudSyncError}

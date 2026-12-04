@@ -32,22 +32,27 @@ function constantTimeEquals(a: string, b: string): boolean {
   return diff === 0;
 }
 
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
-  const webhookSecret = Deno.env.get("AGENT_WEBHOOK_SECRET")?.trim();
-  const targetUserId = Deno.env.get("TARGET_USER_ID")?.trim();
+  const legacyWebhookSecret = Deno.env.get("AGENT_WEBHOOK_SECRET")?.trim();
+  const legacyTargetUserId = Deno.env.get("TARGET_USER_ID")?.trim();
   const supabaseUrl = Deno.env.get("SUPABASE_URL")?.trim();
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
 
-  if (!webhookSecret || !targetUserId || !supabaseUrl || !serviceRoleKey) {
+  if (!supabaseUrl || !serviceRoleKey) {
     return jsonResponse(
-      {
-        error:
-          "Server misconfigured. Ensure AGENT_WEBHOOK_SECRET and TARGET_USER_ID secrets are set.",
-      },
+      { error: "Server misconfigured: missing Supabase credentials." },
       500
     );
   }
@@ -57,11 +62,46 @@ Deno.serve(async (req: Request) => {
     ? authHeader.slice(7).trim()
     : "";
 
-  if (!token || !constantTimeEquals(token, webhookSecret)) {
+  if (!token) {
     return jsonResponse({ error: "Unauthorized" }, 401);
   }
 
   const supabase = createClient(supabaseUrl, serviceRoleKey);
+
+  // Resolve the owner user_id: support both per-user API keys and the legacy owner secret
+  let resolvedUserId: string | null = null;
+
+  if (
+    legacyWebhookSecret &&
+    legacyTargetUserId &&
+    constantTimeEquals(token, legacyWebhookSecret)
+  ) {
+    resolvedUserId = legacyTargetUserId;
+  } else {
+    const tokenHash = await sha256Hex(token);
+    const { data: keyRow, error: keyError } = await supabase
+      .from("user_api_keys")
+      .select("user_id")
+      .eq("token_hash", tokenHash)
+      .maybeSingle();
+
+    if (keyError) {
+      return jsonResponse({ error: keyError.message }, 500);
+    }
+
+    if (keyRow?.user_id) {
+      resolvedUserId = keyRow.user_id as string;
+      // Record last_used_at without blocking the request if it fails
+      await supabase
+        .from("user_api_keys")
+        .update({ last_used_at: new Date().toISOString() })
+        .eq("user_id", resolvedUserId);
+    }
+  }
+
+  if (!resolvedUserId) {
+    return jsonResponse({ error: "Unauthorized" }, 401);
+  }
 
   // Fetch current week's ESPN scoreboard so the agent can reference teams by abbreviation
   let matchups: ReturnType<typeof normalizeEspnEvents> = [];
@@ -101,7 +141,7 @@ Deno.serve(async (req: Request) => {
   const { data: existingRow, error: loadError } = await supabase
     .from("pickem_state")
     .select("picks, spreads, ats_mode, updated_at")
-    .eq("user_id", targetUserId)
+    .eq("user_id", resolvedUserId)
     .maybeSingle();
 
   if (loadError) {
@@ -150,7 +190,7 @@ Deno.serve(async (req: Request) => {
 
   const { error: saveError } = await supabase.from("pickem_state").upsert(
     {
-      user_id: targetUserId,
+      user_id: resolvedUserId,
       picks: resolved.nextState.picks,
       spreads: resolved.nextState.spreads,
       ats_mode: resolved.nextState.atsMode,
