@@ -1,4 +1,4 @@
-import { Check, Cloud, CloudOff, RefreshCw } from "lucide-react";
+import { Check, Cloud, CloudOff, Download, RefreshCw } from "lucide-react";
 import type { CloudSyncStatus } from "./CloudSyncModal";
 
 interface HeaderProps {
@@ -10,9 +10,11 @@ interface HeaderProps {
   cloudSyncEnabled: boolean;
   userEmail: string | null;
   cloudSyncStatus: CloudSyncStatus;
+  canInstallApp: boolean;
   onToggleAtsMode: () => void;
   onOpenCloudSyncModal: () => void;
   onOpenTransferModal: () => void;
+  onInstallApp: () => void;
   onRefresh: () => void;
 }
 
@@ -25,9 +27,11 @@ export function Header({
   cloudSyncEnabled,
   userEmail,
   cloudSyncStatus,
+  canInstallApp,
   onToggleAtsMode,
   onOpenCloudSyncModal,
   onOpenTransferModal,
+  onInstallApp,
   onRefresh,
 }: HeaderProps) {
   const seasonLabel = seasonYear ? `${seasonYear} Season` : "2026 Season";
@@ -101,6 +105,17 @@ export function Header({
                   ? "Sync Error"
                   : "Synced"
               : "Cloud Sync"}
+          </button>
+        )}
+
+        {canInstallApp && (
+          <button
+            type="button"
+            onClick={onInstallApp}
+            className="inline-flex items-center gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer shadow"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Install App
           </button>
         )}
 

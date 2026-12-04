@@ -32,6 +32,11 @@ import { loadStorage, saveStorage } from "./utils/storage";
 
 const REFRESH_INTERVAL_MS = 25000;
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
 export default function App() {
   const [games, setGames] = useState<Game[]>([]);
   const [seasonYear, setSeasonYear] = useState<number | undefined>(undefined);
@@ -68,6 +73,25 @@ export default function App() {
     null
   );
   const [activeFilter, setActiveFilter] = useState<GameFilter>("all");
+  const [installPromptEvent, setInstallPromptEvent] =
+    useState<BeforeInstallPromptEvent | null>(null);
+
+  // Capture Android/Desktop Chrome's native PWA install prompt
+  useEffect(() => {
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e as BeforeInstallPromptEvent);
+    };
+    const handleInstalled = () => {
+      setInstallPromptEvent(null);
+    };
+    window.addEventListener("beforeinstallprompt", handleBeforeInstall);
+    window.addEventListener("appinstalled", handleInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+      window.removeEventListener("appinstalled", handleInstalled);
+    };
+  }, []);
 
   // Keep latest state in a ref for initial cloud upload on sign-in
   const latestStateRef = useRef<PickemStorageData>({
@@ -309,6 +333,15 @@ export default function App() {
     setCloudModalOpen(false);
   };
 
+  const handleInstallApp = async () => {
+    if (!installPromptEvent) return;
+    await installPromptEvent.prompt();
+    const { outcome } = await installPromptEvent.userChoice;
+    if (outcome === "accepted") {
+      setInstallPromptEvent(null);
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 py-4 space-y-4">
       <Header
@@ -320,9 +353,11 @@ export default function App() {
         cloudSyncEnabled={isCloudSyncConfigured}
         userEmail={userEmail}
         cloudSyncStatus={cloudSyncStatus}
+        canInstallApp={Boolean(installPromptEvent)}
         onToggleAtsMode={() => setAtsMode((prev) => !prev)}
         onOpenCloudSyncModal={() => setCloudModalOpen(true)}
         onOpenTransferModal={openTransferModal}
+        onInstallApp={() => void handleInstallApp()}
         onRefresh={() => void fetchESPNData()}
       />
 
