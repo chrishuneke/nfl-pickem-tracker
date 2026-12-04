@@ -75,12 +75,22 @@ export function parseEspnEvents(events: EspnEvent[]): Game[] {
     const away = competitors.find((c) => c.homeAway === "away") || {};
     const status = comp?.status?.type || {};
 
-    let espnSpreadVal = 0;
-    let favoredTeamId: string | undefined = undefined;
+    let homeDefaultSpread = 0;
     if (comp?.odds && comp.odds.length > 0) {
-      espnSpreadVal = comp.odds[0].spread || 0;
-      favoredTeamId = comp.odds[0].favorite?.id;
+      const espnSpreadVal = comp.odds[0].spread || 0;
+      const favoredTeamId = comp.odds[0].favorite?.id;
+      if (favoredTeamId) {
+        homeDefaultSpread =
+          favoredTeamId === home.id
+            ? -Math.abs(espnSpreadVal)
+            : Math.abs(espnSpreadVal);
+      } else {
+        // ESPN scoreboard odds[0].spread is already relative to the home team
+        homeDefaultSpread = espnSpreadVal;
+      }
     }
+    if (Object.is(homeDefaultSpread, -0)) homeDefaultSpread = 0;
+    const awayDefaultSpread = homeDefaultSpread === 0 ? 0 : -homeDefaultSpread;
 
     const situation = comp?.situation || null;
     const posTeamId = situation?.possession;
@@ -105,9 +115,8 @@ export function parseEspnEvents(events: EspnEvent[]): Game[] {
         logo: home.team?.logo,
         score: parseInt(home.score || "0", 10),
         records: home.records?.[0]?.summary || "",
-        isFavored: favoredTeamId === home.id,
-        defaultSpread:
-          favoredTeamId === home.id ? espnSpreadVal : -espnSpreadVal,
+        isFavored: homeDefaultSpread < 0,
+        defaultSpread: homeDefaultSpread,
       },
       away: {
         id: awayId,
@@ -117,9 +126,8 @@ export function parseEspnEvents(events: EspnEvent[]): Game[] {
         logo: away.team?.logo,
         score: parseInt(away.score || "0", 10),
         records: away.records?.[0]?.summary || "",
-        isFavored: favoredTeamId === away.id,
-        defaultSpread:
-          favoredTeamId === away.id ? espnSpreadVal : -espnSpreadVal,
+        isFavored: awayDefaultSpread < 0,
+        defaultSpread: awayDefaultSpread,
       },
       situation: situation
         ? {

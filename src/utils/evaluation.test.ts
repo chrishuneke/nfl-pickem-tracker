@@ -236,6 +236,30 @@ describe("ATS & Pick'em evaluation", () => {
     expect(parsed[0].situation?.isRedZone).toBe(true);
   });
 
+  test("handles live ESPN odds without favorite.id (home spread direct, away negated)", () => {
+    const parsed = parseEspnEvents([
+      {
+        id: "401873096",
+        shortName: "KC @ LAR",
+        competitions: [
+          {
+            status: { type: { state: "pre", shortDetail: "12/3 - 8:15 PM EST" } },
+            odds: [{ spread: 1.5 }],
+            competitors: [
+              { id: "14", homeAway: "home", score: "0", team: { abbreviation: "LAR" } },
+              { id: "12", homeAway: "away", score: "0", team: { abbreviation: "KC" } },
+            ],
+          },
+        ],
+      },
+    ]);
+
+    expect(parsed[0].home.defaultSpread).toBe(1.5);
+    expect(parsed[0].away.defaultSpread).toBe(-1.5);
+    expect(parsed[0].away.isFavored).toBe(true);
+    expect(parsed[0].home.isFavored).toBe(false);
+  });
+
   test("computes filter counts and filters games accurately", () => {
     const picks = { g1: "buf", g2: "phi" };
     // g1: BUF 24 - 3.5 = 20.5 < 21 -> lost

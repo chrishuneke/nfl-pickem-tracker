@@ -9,6 +9,9 @@ create table if not exists public.pickem_state (
 
 alter table public.pickem_state enable row level security;
 
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update on public.pickem_state to authenticated, service_role;
+
 create policy "Users can view their own pickem state"
   on public.pickem_state for select
   using (auth.uid() = user_id);
